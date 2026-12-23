@@ -55,6 +55,25 @@ static void draw_text(u32 x, u32 y, const char *text, u32 rgb)
     }
 }
 
+static void draw_background(void)
+{
+    for (u32 y = 0; y < height; ++y) {
+        u32 *row = framebuffers[frame_index] + y * width;
+        for (u32 x = 0; x < width; ++x)
+            row[x] = 0x00122536;
+    }
+}
+
+static void draw_startup_screen(void)
+{
+    draw_background();
+    draw_text(64, 64, "GSA RECOMP PS3", 0x00ffffff);
+    draw_text(64, 96, "MILESTONE 2", 0x00ffffff);
+    draw_text(64, 128, "TEXT OUTPUT OK", 0x0000ff88);
+    draw_text(64, 160, "NO DISC OR GAME DATA", 0x00ffcc44);
+    draw_text(8, 192, "EXIT: SELECT + START OR PS BUTTON", 0x00ffffff);
+}
+
 static void exit_cb(u64 state, u64 param, void *userdata)
 {
     (void)param;
@@ -72,6 +91,14 @@ static void wait_finish(void)
     ++label_value;
 }
 
+static void wait_rsx_idle(void)
+{
+    rsxSetWriteBackendLabel(context, GCM_LABEL_INDEX, label_value);
+    rsxSetWaitLabel(context, GCM_LABEL_INDEX, label_value);
+    ++label_value;
+    wait_finish();
+}
+
 static void set_target(u32 index)
 {
     gcmSurface surface;
@@ -81,6 +108,15 @@ static void set_target(u32 index)
     surface.colorLocation[0] = GCM_LOCATION_RSX;
     surface.colorOffset[0] = color_offset[index];
     surface.colorPitch[0] = color_pitch;
+    surface.colorLocation[1] = GCM_LOCATION_RSX;
+    surface.colorLocation[2] = GCM_LOCATION_RSX;
+    surface.colorLocation[3] = GCM_LOCATION_RSX;
+    surface.colorOffset[1] = 0;
+    surface.colorOffset[2] = 0;
+    surface.colorOffset[3] = 0;
+    surface.colorPitch[1] = 64;
+    surface.colorPitch[2] = 64;
+    surface.colorPitch[3] = 64;
     surface.depthFormat = GCM_SURFACE_ZETA_Z24S8;
     surface.depthLocation = GCM_LOCATION_RSX;
     surface.depthOffset = depth_offset;
@@ -90,6 +126,10 @@ static void set_target(u32 index)
     surface.width = width;
     surface.height = height;
     rsxSetSurface(context, &surface);
+    rsxSetColorMask(context, GCM_COLOR_MASK_B | GCM_COLOR_MASK_G |
+                              GCM_COLOR_MASK_R | GCM_COLOR_MASK_A);
+    rsxSetColorMaskMrt(context, 0);
+    rsxSetScissor(context, 0, 0, (u16)width, (u16)height);
 }
 
 static void flip(void)
@@ -112,10 +152,40 @@ int main(void)
 
     videoState state;
     videoResolution resolution;
+    videoConfiguration config;
+    static const u32 resolution_ids[] = {
+        VIDEO_RESOLUTION_720, VIDEO_RESOLUTION_1080,
+        VIDEO_RESOLUTION_480, VIDEO_RESOLUTION_576
+    };
+    u32 resolution_id = 0;
+    int configured = 0;
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    for (u32 i = 0; i < sizeof(resolution_ids) / sizeof(resolution_ids[0]); ++i) {
+        if (videoGetResolutionAvailability(VIDEO_PRIMARY, resolution_ids[i],
+                                           VIDEO_ASPECT_AUTO, 0) != 1)
+            continue;
+        if (videoGetResolution(resolution_ids[i], &resolution) != 0)
+            continue;
+        config.resolution = (u8)resolution_ids[i];
+        config.format = VIDEO_BUFFER_FORMAT_XRGB;
+        config.aspect = VIDEO_ASPECT_AUTO;
+        config.pitch = (u32)resolution.width * 4;
+        if (videoConfigure(VIDEO_PRIMARY, &config, NULL, 0) == 0) {
+            resolution_id = resolution_ids[i];
+            configured = 1;
+            break;
+        }
+    }
+    if (!configured)
+        return 5;
     videoGetState(VIDEO_PRIMARY, 0, &state);
-    videoGetResolution(state.displayMode.resolution, &resolution);
+    if (videoGetResolution(resolution_id, &resolution) != 0)
+        return 6;
     width = resolution.width;
     height = resolution.height;
+    wait_rsx_idle();
     gcmSetFlipMode(GCM_FLIP_VSYNC);
 
     color_pitch = width * 4;
@@ -136,6 +206,10 @@ int main(void)
         return 4;
     rsxAddressToOffset(depth, &depth_offset);
 
+    for (u32 i = 0; i < FRAME_BUFFER_COUNT; ++i) {
+        frame_index = i;
+        draw_startup_screen();
+    }
     frame_index = 0;
     set_target(frame_index);
     sysUtilRegisterCallback(0, exit_cb, NULL);
@@ -144,17 +218,8 @@ int main(void)
     padData paddata;
 
     while (!quit) {
+        sysUtilCheckCallback();
         wait_finish();
-        rsxSetClearColor(context, 0x281b08);
-        rsxSetClearDepthStencil(context, 0xffffff00);
-        rsxClearSurface(context,
-            GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A |
-            GCM_CLEAR_S | GCM_CLEAR_Z);
-        draw_text(64, 64, "GSA RECOMP PS3", 0x00ffffff);
-        draw_text(64, 96, "MILESTONE 2", 0x00ffffff);
-        draw_text(64, 128, "TEXT OUTPUT OK", 0x0000ff88);
-        draw_text(64, 160, "NO DISC OR GAME DATA", 0x00ffcc44);
-        draw_text(64, 192, "PRESS START TO EXIT", 0x00ffffff);
         flip();
 
         ioPadGetInfo(&padinfo);
@@ -163,7 +228,7 @@ int main(void)
                 continue;
             if (ioPadGetData(i, &paddata) != 0)
                 continue;
-            if (paddata.len > 0 && paddata.BTN_START)
+            if (paddata.len > 0 && paddata.BTN_START && paddata.BTN_SELECT)
                 quit = 1;
         }
         usleep(16000);

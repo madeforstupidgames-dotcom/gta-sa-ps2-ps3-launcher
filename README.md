@@ -24,6 +24,9 @@ only the bring-up launcher.
 
 The workflow also prints the PPU and linker versions for the build record.
 
+The bring-up screen exits with **Select+Start** or the **PS button**. The
+PS-button route is serviced through `sysUtilCheckCallback()` in the main loop.
+
 ## License and credit
 
 GPL-3.0. Credit: batinium and contributors to the upstream project. Grand
