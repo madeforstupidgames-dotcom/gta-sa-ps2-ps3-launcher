@@ -18,6 +18,7 @@ CONTENTID := UP0001-$(APPID)_00-0000000000000000
 CFLAGS = -Wall -O2 -mcpu=cell $(MACHDEP) $(INCLUDE)
 CXXFLAGS = $(CFLAGS)
 LDFLAGS = $(MACHDEP) -Wl,-Map,$(notdir $@).map
+export LD := $(CC)
 LIBS := -lrsx -lgcm_sys -lio -lsysutil -lrt -llv2 -lm
 LIBDIRS :=
 
