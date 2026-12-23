@@ -1,0 +1,47 @@
+name: Build PS3 bring-up launcher
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch PS3DEV PSL1GHT nightly
+        run: |
+          curl -fsSL -o /tmp/ps3dev.tar.gz \
+            https://github.com/ps3dev/ps3dev/releases/download/nightly-2026-11-16/ps3dev-linux-X64.tar.gz
+          mkdir -p /tmp/ps3dev
+          tar -xzf /tmp/ps3dev.tar.gz -C /tmp/ps3dev
+          sudo mkdir -p /usr/local/ps3dev
+          if [ -d /tmp/ps3dev/ps3dev ]; then
+            sudo cp -a /tmp/ps3dev/ps3dev/. /usr/local/ps3dev/
+          else
+            sudo cp -a /tmp/ps3dev/. /usr/local/ps3dev/
+          fi
+
+      - name: Build ELF and PKG
+        run: |
+          export PS3DEV=/usr/local/ps3dev
+          export PSL1GHT=$PS3DEV
+          export PATH=$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin:$PATH
+          ppu-gcc --version
+          ppu-ld --version
+          make
+          make pkg
+          cp gsabuild.elf gsabuild-m2.elf
+          fself gsabuild-m2.elf gsabuild-m2.self
+
+      - name: Upload bring-up artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gta-sa-ps2-ps3-m2
+          path: |
+            gsabuild-m2.elf
+            gsabuild-m2.self
+            gsabuild.pkg
+            AUDIT.md
+          if-no-files-found: error
